@@ -803,11 +803,12 @@
           const mallas = grupos.get(obra);
           if (!mallas) { console.warn('Obra sin objeto en el modelo:', nombre); return; }
           if (!obra.img) return;
+          // toneMapped: false = colores fieles a la foto original, sin filtros.
           // La foto va en el "Plano"; el marco conserva su propio material
           const lienzo = mallas.find(m => /^plano/i.test(m.name)) || mallas.find(m => !/^marco/i.test(m.name));
           if (!lienzo) return;
           cargas.push(cargarTexturaObra(obra.img).then((tex) => {
-            lienzo.material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+            lienzo.material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false });
           }).catch(err => console.warn(err.message)));
         });
 
@@ -937,7 +938,7 @@
   <a-scene 
     video-handler
     loading-screen="enabled: false;"
-    renderer="logarithmicDepthBuffer: true; colorManagement: true; exposure: 1.0; toneMapping: ACESFilmic;">
+    renderer="logarithmicDepthBuffer: true; colorManagement: true; toneMapping: no;">
 
     <a-assets timeout="3000">
       <video id="video-nebulosa" src="Fondo.mp4" autoplay loop muted playsinline crossorigin="anonymous"></video>
@@ -946,9 +947,10 @@
     <!-- FONDO DE VIDEO CÓSMICO (FONDO DE LA GALERÍA) -->
     <a-videosphere src="#video-nebulosa" rotation="0 -90 0"></a-videosphere>
 
-    <!-- ILUMINACIÓN BALANCEADA Y SUAVE -->
-    <a-entity light="type: ambient; color: #ffffff; intensity: 0.35;"></a-entity>
-    <a-entity light="type: directional; color: #fff1d6; intensity: 0.7;" position="0 15 10"></a-entity>
+    <!-- ILUMINACIÓN NATURAL DE SALA: luz general, rebote suave del piso y luz lateral cálida -->
+    <a-entity light="type: ambient; color: #ffffff; intensity: 0.28;"></a-entity>
+    <a-entity light="type: hemisphere; color: #ffffff; groundColor: #cfc4b8; intensity: 0.25;"></a-entity>
+    <a-entity light="type: directional; color: #fff6ea; intensity: 0.45;" position="-12 8 6"></a-entity>
 
     <!-- MODELO 3D DE LA GALERÍA COMPLETA -->
     <a-entity position="0 0 0" integrador-obras-blender></a-entity>
