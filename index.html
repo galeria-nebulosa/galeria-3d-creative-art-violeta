@@ -225,7 +225,7 @@
       transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.35s ease;
     }
     #nav-guide.minimized {
-      transform: translateY(-50%) translateX(calc(100% + 35px));
+      transform: translateY(-50%) translateX(calc(100% + 18px));
       opacity: 0.95;
     }
     #btn-toggle-nav-guide {
@@ -351,6 +351,73 @@
       background: linear-gradient(135deg, #10b981, #059669);
       box-shadow: 0 4px 14px rgba(16, 185, 129, 0.5);
     }
+
+    /* PANTALLA DE CARGA */
+    #pantalla-carga {
+      position: fixed;
+      inset: 0;
+      z-index: 9999998;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 24px;
+      text-align: center;
+      color: #ffffff;
+      background: radial-gradient(circle at 50% 40%, #241640 0%, #0a0812 70%);
+      transition: opacity 0.6s ease;
+    }
+    #pantalla-carga.lista { opacity: 0; pointer-events: none; }
+    #carga-titulo { font-size: 22px; font-weight: 700; }
+    #carga-texto { font-size: 13px; color: #d8b4fe; }
+    #carga-barra {
+      width: min(280px, 80vw);
+      height: 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.15);
+      overflow: hidden;
+    }
+    #carga-relleno {
+      width: 0;
+      height: 100%;
+      background: linear-gradient(90deg, #7c3aed, #e024c3);
+      transition: width 0.2s ease;
+    }
+    #carga-reintentar {
+      display: none;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 10px;
+      background: #7c3aed;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    body.cargando #nav-guide { visibility: hidden; }
+
+    /* CELULAR: BARRA COMPACTA ABAJO, SIN TAPAR LAS OBRAS */
+    @media (max-width: 768px), (max-height: 480px) {
+      #nav-guide {
+        top: auto;
+        bottom: 72px;
+        right: 12px;
+        transform: none;
+        flex-direction: row;
+        gap: 12px;
+        padding: 10px 12px;
+      }
+      #nav-guide.minimized { transform: translateX(calc(100% + 10px)); }
+      #nav-guide .guide-header-center,
+      #nav-guide .guide-item,
+      #nav-guide .guide-separador,
+      #nav-guide .guide-teclas { display: none; }
+      #btn-toggle-nav-guide { width: 34px; left: -36px; height: 56px; }
+      #btn-toggle-nav-guide:hover { width: 34px; left: -36px; }
+      .key-cap { width: 42px; height: 42px; }
+      #btn-toggle-nebulosa { width: 96px; line-height: 1.35; }
+    }
   </style>
 
   <script>
@@ -363,6 +430,18 @@
       btn.innerHTML = minimizado ? '◀' : '▶';
     }
 
+    // Mientras una ficha está abierta, el teclado no mueve la cámara
+    function activarMovimiento(activo) {
+      const rig = document.querySelector('#rig');
+      if (rig) rig.setAttribute('movement-controls', 'enabled', activo);
+    }
+
+    // Al pulsar un botón se le quita el foco: si lo conserva, las flechas y WASD dejan de responder
+    document.addEventListener('click', (e) => {
+      const boton = e.target.closest && e.target.closest('button');
+      if (boton && e.detail > 0) boton.blur();
+    });
+
     function abrirModalObra(titulo, meta, desc, link) {
       document.getElementById('artwork-modal-title').textContent = titulo || 'Obra';
       document.getElementById('artwork-modal-meta').textContent = meta || 'Violeta Michelle Cortez Surio';
@@ -370,10 +449,12 @@
       const btnLink = document.getElementById('artwork-modal-link');
       btnLink.href = link || 'https://galerianebulosa.com/obras-destacadas/';
       document.getElementById('artwork-modal-overlay').style.display = 'flex';
+      activarMovimiento(false);
     }
 
     function cerrarModalObra() {
       document.getElementById('artwork-modal-overlay').style.display = 'none';
+      activarMovimiento(true);
     }
 
     function abrirModalVideo(videoId) {
@@ -394,6 +475,34 @@
       }
     });
 
+    // PAREDES Y PEDESTALES (medidas tomadas del modelo de Blender, en metros)
+    const SALA = { x1: -17.49, x2: 10.14, z1: -10.14, z2: 10.14 };
+    const OBSTACULOS = [
+      { x1: -14.83, x2: -10.84, z1: 0.28, z2: 0.68 },  // pared central izquierda
+      { x1: -4.72,  x2: -0.73,  z1: 0.28, z2: 0.68 },  // pared central
+      { x1: 5.16,   x2: 9.15,   z1: 0.28, z2: 0.68 },  // pared central derecha
+      { x1: -1.49,  x2: -0.27,  z1: 0.75, z2: 1.97 },  // pedestal del torso
+      { x1: 8.07,   x2: 9.19,   z1: 0.76, z2: 1.92 }   // escultura de piedra
+    ];
+    const DISTANCIA_PARED = 0.5;
+
+    function posicionLibre(x, z) {
+      const d = DISTANCIA_PARED;
+      if (x < SALA.x1 + d || x > SALA.x2 - d || z < SALA.z1 + d || z > SALA.z2 - d) return false;
+      return !OBSTACULOS.some(o => x > o.x1 - d && x < o.x2 + d && z > o.z1 - d && z < o.z2 + d);
+    }
+
+    // Avanza en pasos cortos; si topa con una pared, se desliza a lo largo de ella
+    function moverConChoques(x, z, destinoX, destinoZ) {
+      const pasos = Math.max(1, Math.ceil(Math.hypot(destinoX - x, destinoZ - z) / 0.1));
+      const dx = (destinoX - x) / pasos, dz = (destinoZ - z) / pasos;
+      for (let i = 0; i < pasos; i++) {
+        if (posicionLibre(x + dx, z)) x += dx;
+        if (posicionLibre(x, z + dz)) z += dz;
+      }
+      return { x, z };
+    }
+
     function moverConBoton(tecla) {
       const cameraRig = document.querySelector('#rig');
       const cameraEl = document.querySelector('a-camera');
@@ -407,13 +516,18 @@
         else if (tecla === 'ArrowDown') { dx = dir.x * paso; dz = dir.z * paso; }
         else if (tecla === 'ArrowLeft') { dx = -dir.z * paso; dz = dir.x * paso; }
         else if (tecla === 'ArrowRight') { dx = dir.z * paso; dz = -dir.x * paso; }
-        const p = cameraRig.getAttribute('position');
-        cameraRig.setAttribute('position', { x: p.x + dx, y: p.y, z: p.z + dz });
+        const p = cameraRig.object3D.position;
+        if (enLaNebulosa) {
+          p.x += dx; p.z += dz;
+        } else {
+          const destino = moverConChoques(p.x, p.z, p.x + dx, p.z + dz);
+          p.x = destino.x; p.z = destino.z;
+        }
       }
     }
 
     let enLaNebulosa = false;
-    let ultimaPosicionGaleria = { x: -2.8, y: 2.05, z: 1.5 };
+    let ultimaPosicionGaleria = { x: -1.8, y: 2.05, z: 6.4 };
 
     function alternarNebulosa() {
       const cameraRig = document.querySelector('#rig');
@@ -569,82 +683,182 @@
       }
     };
 
-    // COMPONENTE ROBUSTO: RASTREA LA JERARQUÍA DE BLENDER PARA ASIGNAR TEXTURAS Y CLICS CORRECTAMENTE
+    // Compara nombres sin tildes, guiones, mayúsculas, prefijos ("Plano_de_", "marco_del_") ni artículos.
+    // Así "Plano_de_El_Guardián_de_la_patria" coincide con "Guardián de la patria".
+    function claveObra(nombre) {
+      return nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(p => p && !['plano', 'marco', 'de', 'del', 'el', 'la'].includes(p))
+        .join(' ');
+    }
+    const OBRAS_POR_CLAVE = {};
+    Object.keys(MAPA_OBRAS).forEach(n => { OBRAS_POR_CLAVE[claveObra(n)] = MAPA_OBRAS[n]; });
+
+    // PANTALLA DE CARGA
+    function mostrarProgreso(fraccion, texto) {
+      document.getElementById('carga-relleno').style.width = Math.round(fraccion * 100) + '%';
+      document.getElementById('carga-texto').textContent = texto;
+    }
+    function ocultarCarga() {
+      document.body.classList.remove('cargando');
+      document.getElementById('pantalla-carga').classList.add('lista');
+    }
+    function mostrarErrorCarga() {
+      mostrarProgreso(0, 'No se pudo cargar la galería. Revisa tu conexión e inténtalo de nuevo.');
+      document.getElementById('carga-reintentar').style.display = 'block';
+    }
+
+    // Usa el modelo ligero y, si no está subido al repositorio, el original
+    const MODELOS = ['galeria_ligera.glb', 'galeria_nueva.glb'];
+
+    async function descargarModelo() {
+      for (const archivo of MODELOS) {
+        try {
+          const resp = await fetch(archivo);
+          if (!resp.ok) continue;
+          const total = Number(resp.headers.get('content-length')) || 0;
+          const lector = resp.body.getReader();
+          const partes = [];
+          let recibido = 0;
+          while (true) {
+            const { done, value } = await lector.read();
+            if (done) break;
+            partes.push(value);
+            recibido += value.length;
+            const avance = total ? Math.min(recibido / total, 1) : 0;
+            mostrarProgreso(avance * 0.85, total ? `Cargando la galería… ${Math.round(avance * 100)}%` : 'Cargando la galería…');
+          }
+          return URL.createObjectURL(new Blob(partes, { type: 'model/gltf-binary' }));
+        } catch (err) {
+          console.warn('No se pudo descargar ' + archivo, err);
+        }
+      }
+      throw new Error('Modelo no disponible');
+    }
+
+    // Carga la foto de la obra y la reduce si es enorme, para no saturar la memoria de los celulares
+    const LADO_MAXIMO = Math.min(screen.width, screen.height) < 768 ? 1024 : 2048;
+
+    function cargarTexturaObra(url) {
+      return new Promise((resolver, fallar) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onerror = () => fallar(new Error('No se pudo cargar ' + url));
+        img.onload = () => {
+          let fuente = img;
+          const escala = LADO_MAXIMO / Math.max(img.naturalWidth, img.naturalHeight);
+          if (escala < 1) {
+            fuente = document.createElement('canvas');
+            fuente.width = Math.round(img.naturalWidth * escala);
+            fuente.height = Math.round(img.naturalHeight * escala);
+            const ctx = fuente.getContext('2d');
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, fuente.width, fuente.height);
+          }
+          const tex = new THREE.Texture(fuente);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = false;   // orientación que usan los modelos exportados de Blender (.glb)
+          tex.anisotropy = 8;  // nitidez al ver el cuadro de lado
+          tex.needsUpdate = true;
+          resolver(tex);
+        };
+        img.src = url;
+      });
+    }
+
+    // COLOCA CADA OBRA EN SU CUADRO Y ABRE SU FICHA AL HACER CLIC
     AFRAME.registerComponent('integrador-obras-blender', {
       init: function () {
-        this.el.addEventListener('model-loaded', () => {
-          const obj3D = this.el.getObject3D('mesh');
-          if (!obj3D) return;
+        this.el.addEventListener('model-loaded', () => this.colocarObras());
+        this.el.addEventListener('model-error', mostrarErrorCarga);
+        descargarModelo()
+          .then(url => this.el.setAttribute('gltf-model', `url(${url})`))
+          .catch(mostrarErrorCarga);
 
-          obj3D.traverse((child) => {
-            if (!child.isMesh) return;
+        const escena = this.el.sceneEl;
+        if (escena.canvas) this.activarClics(escena.canvas);
+        else escena.addEventListener('render-target-loaded', () => this.activarClics(escena.canvas), { once: true });
+      },
 
-            // Buscamos hacia arriba en el nombre de los padres o colecciones contenedoras en Blender
-            let nombreObraEncontrada = '';
-            let nodoActual = child;
-            while (nodoActual && nodoActual !== obj3D) {
-              const nombreLimpio = nodoActual.name.trim();
-              if (MAPA_OBRAS[nombreLimpio]) {
-                nombreObraEncontrada = nombreLimpio;
-                break;
-              }
-              nodoActual = nodoActual.parent;
-            }
+      colocarObras: function () {
+        const modelo = this.el.getObject3D('mesh');
+        const grupos = new Map();
 
-            const datosObra = MAPA_OBRAS[nombreObraEncontrada];
-            if (datosObra && datosObra.img) {
-              const loader = new THREE.TextureLoader();
-              loader.setCrossOrigin('anonymous');
-              loader.load(datosObra.img, (tex) => {
-                tex.colorSpace = THREE.SRGBColorSpace;
-                // Corrección de proporción y orientación simétrica para que no se deforme al caminar a los lados
-                tex.wrapS = THREE.RepeatWrapping;
-                tex.wrapT = THREE.RepeatWrapping;
-                tex.repeat.set(-1, 1);
-                
-                child.material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-                child.material.needsUpdate = true;
-              });
-              child.userData.clickable = true;
-              child.userData.obraInfo = datosObra;
-            }
-          });
-        });
-
-        // Evento de clic global optimizado para abrir la ficha técnica
-        window.addEventListener('click', (e) => {
-          const mouse = new THREE.Vector2(
-            (e.clientX / window.innerWidth) * 2 - 1,
-            -(e.clientY / window.innerHeight) * 2 + 1
-          );
-          const camera = document.querySelector('a-camera').getObject3D('camera');
-          const scene3D = this.el.getObject3D('mesh');
-
-          if (camera && scene3D) {
-            const raycaster = new THREE.Raycaster();
-            raycaster.setFromCamera(mouse, camera);
-            const intersects = raycaster.intersectObjects(scene3D.children, true);
-
-            if (intersects.length > 0) {
-              let hit = intersects[0].object;
-              let info = hit.userData.obraInfo;
-
-              if (!info) {
-                let curr = hit;
-                while (curr && !info) {
-                  if (curr.userData && curr.userData.obraInfo) {
-                    info = curr.userData.obraInfo;
-                  }
-                  curr = curr.parent;
-                }
-              }
-
-              if (info) {
-                abrirModalObra(info.titulo, info.meta, info.desc, info.link);
-              }
+        modelo.traverse((malla) => {
+          if (!malla.isMesh) return;
+          for (let nodo = malla; nodo && nodo !== modelo; nodo = nodo.parent) {
+            const obra = OBRAS_POR_CLAVE[claveObra(nodo.name)];
+            if (obra) {
+              malla.userData.obraInfo = obra;
+              if (!grupos.has(obra)) grupos.set(obra, []);
+              grupos.get(obra).push(malla);
+              break;
             }
           }
         });
+
+        const cargas = [];
+        Object.keys(MAPA_OBRAS).forEach((nombre) => {
+          const obra = MAPA_OBRAS[nombre];
+          const mallas = grupos.get(obra);
+          if (!mallas) { console.warn('Obra sin objeto en el modelo:', nombre); return; }
+          if (!obra.img) return;
+          // La foto va en el "Plano"; el marco conserva su propio material
+          const lienzo = mallas.find(m => /^plano/i.test(m.name)) || mallas.find(m => !/^marco/i.test(m.name));
+          if (!lienzo) return;
+          cargas.push(cargarTexturaObra(obra.img).then((tex) => {
+            lienzo.material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+          }).catch(err => console.warn(err.message)));
+        });
+
+        mostrarProgreso(0.9, 'Colgando las obras…');
+        // Entra cuando las obras están listas, o a los 10 segundos si la conexión es lenta
+        Promise.race([Promise.all(cargas), new Promise(r => setTimeout(r, 10000))]).then(() => {
+          mostrarProgreso(1, '¡Bienvenida, bienvenido!');
+          ocultarCarga();
+        });
+      },
+
+      // Solo cuentan los clics sobre la sala (no sobre el panel ni las fichas) y sin arrastrar
+      activarClics: function (canvas) {
+        let inicio = null;
+        let arrastro = false;
+        canvas.addEventListener('pointerdown', (e) => { inicio = { x: e.clientX, y: e.clientY }; arrastro = false; });
+        window.addEventListener('pointermove', (e) => {
+          if (inicio && Math.hypot(e.clientX - inicio.x, e.clientY - inicio.y) > 8) arrastro = true;
+        });
+        canvas.addEventListener('click', (e) => {
+          const valido = inicio && !arrastro;
+          inicio = null;
+          const modelo = this.el.getObject3D('mesh');
+          const camara = this.el.sceneEl.camera;
+          if (!valido || !modelo || !camara) return;
+
+          const r = canvas.getBoundingClientRect();
+          const punto = new THREE.Vector2(
+            ((e.clientX - r.left) / r.width) * 2 - 1,
+            -((e.clientY - r.top) / r.height) * 2 + 1
+          );
+          const rayo = new THREE.Raycaster();
+          rayo.setFromCamera(punto, camara);
+          const toque = rayo.intersectObject(modelo, true)[0];
+          const info = toque && toque.object.userData.obraInfo;
+          if (info) abrirModalObra(info.titulo, info.meta, info.desc, info.link);
+        });
+      }
+    });
+
+    // IMPIDE ATRAVESAR PAREDES AL CAMINAR CON EL TECLADO
+    AFRAME.registerComponent('choques-galeria', {
+      init: function () { this.previa = null; },
+      tick: function () {
+        const p = this.el.object3D.position;
+        if (enLaNebulosa) { this.previa = null; return; }
+        if (this.previa && (p.x !== this.previa.x || p.z !== this.previa.z)) {
+          const libre = moverConChoques(this.previa.x, this.previa.z, p.x, p.z);
+          p.x = libre.x; p.z = libre.z;
+        }
+        this.previa = { x: p.x, z: p.z };
       }
     });
 
@@ -661,7 +875,15 @@
     });
   </script>
 </head>
-<body style="margin: 0; overflow: hidden; background-color: #000;">
+<body class="cargando" style="margin: 0; overflow: hidden; background-color: #000;">
+
+  <!-- PANTALLA DE CARGA -->
+  <div id="pantalla-carga" role="status">
+    <div id="carga-titulo">Galería Nebulosa</div>
+    <div id="carga-barra"><div id="carga-relleno"></div></div>
+    <div id="carga-texto">Cargando la galería…</div>
+    <button id="carga-reintentar" onclick="location.reload()">Reintentar</button>
+  </div>
 
   <!-- MODAL DE FICHA TÉCNICA Y REFLEXIÓN COMPLETA -->
   <div id="artwork-modal-overlay" onclick="if(event.target === this) cerrarModalObra()">
@@ -701,13 +923,13 @@
         <div class="key-cap" onclick="moverConBoton('ArrowRight')">→</div>
       </div>
     </div>
-    <span style="font-size: 10px; color: #9c9cb8;">Flechas o WASD</span>
-    <div style="width: 80%; height: 1px; background: rgba(255,255,255,0.15);"></div>
+    <span class="guide-teclas" style="font-size: 10px; color: #9c9cb8;">Flechas o WASD</span>
+    <div class="guide-separador" style="width: 80%; height: 1px; background: rgba(255,255,255,0.15);"></div>
     <div class="guide-item">
       <div class="mouse-icon"></div>
       <span>Girar 360°<br>(Mouse / Arrastrar)</span>
     </div>
-    <div style="width: 80%; height: 1px; background: rgba(255,255,255,0.15);"></div>
+    <div class="guide-separador" style="width: 80%; height: 1px; background: rgba(255,255,255,0.15);"></div>
     <button id="btn-toggle-nebulosa" onclick="alternarNebulosa()">✨ Salir a las estrellas</button>
   </div>
 
@@ -715,12 +937,9 @@
   <a-scene 
     video-handler
     loading-screen="enabled: false;"
-    cursor="rayOrigin: mouse;"
-    raycaster="objects: .clickable;"
     renderer="logarithmicDepthBuffer: true; colorManagement: true; exposure: 1.0; toneMapping: ACESFilmic;">
 
-    <a-assets timeout="100">
-      <a-asset-item id="modelo-galeria" src="galeria_nueva.glb"></a-asset-item>
+    <a-assets timeout="3000">
       <video id="video-nebulosa" src="Fondo.mp4" autoplay loop muted playsinline crossorigin="anonymous"></video>
     </a-assets>
 
@@ -732,7 +951,7 @@
     <a-entity light="type: directional; color: #fff1d6; intensity: 0.7;" position="0 15 10"></a-entity>
 
     <!-- MODELO 3D DE LA GALERÍA COMPLETA -->
-    <a-entity gltf-model="#modelo-galeria" position="0 0 0" integrador-obras-blender></a-entity>
+    <a-entity position="0 0 0" integrador-obras-blender></a-entity>
 
 
     <!-- ========================================================= -->
@@ -740,8 +959,9 @@
     <!-- ========================================================= -->
     <a-entity id="rig" 
               movement-controls="controls: keyboard; speed: 0.35;" 
-              position="-2.8 2.05 1.5" 
-              rotation="0 -45 0">
+              position="-1.8 2.05 6.4" 
+              rotation="0 0 0"
+              choques-galeria>
       <a-camera position="0 0 0" 
                 wasd-controls="enabled: false;" 
                 look-controls="pointerLockEnabled: false; touchEnabled: true;">
